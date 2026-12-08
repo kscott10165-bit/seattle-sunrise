@@ -89,12 +89,20 @@
     <div class="hint" id="panoInfo">Loading panocam...</div>
   </section>
 
+  <section class="card cam">
+    <h2>GOES-West satellite</h2>
+    <canvas id="sat" width="700" height="700" style="aspect-ratio:1/1" aria-label="Satellite cloud image around Seattle"></canvas>
+    <div class="hint" id="satInfo">Loading satellite...</div>
+  </section>
+
   <div id="cams"></div>
 
   <footer>
-    Cams: <a href="https://www.king5.com/webcams" target="_blank" rel="noopener">KING 5 webcams</a> (refresh every minute) and the
+    Cams: <a href="https://www.king5.com/webcams" target="_blank" rel="noopener">KING 5 webcams</a> and
+    <a href="https://wsdot.com/travel/real-time/cameras" target="_blank" rel="noopener">WSDOT</a> (refresh every minute or two), and the
     <a href="https://www.spaceneedle.com/webcam" target="_blank" rel="noopener">Space Needle panocam</a> (every 10 to 20 min, posted 15 to 30 min late).
     Forecast: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.
+    Satellite: <a href="https://www.star.nesdis.noaa.gov/GOES/sector.php?sat=G18&sector=pnw" target="_blank" rel="noopener">NOAA GOES-West GEOCOLOR</a>.
     Score: mid or high cloud overhead (the canvas) is good; low cloud overhead or on the horizon toward the sun, and rain, are bad.
     <div id="updated"></div>
   </footer>
@@ -102,15 +110,21 @@
 
 <script>
 const LAT = 47.6062, LON = -122.3321, R = Math.PI / 180;
+const KING = "https://cdn.tegna-media.com/king/weather/";
 const CAMS = {
   sunrise: [
-    { id: "queenanne", title: "Queen Anne Tower (looks SE over downtown)", hint: "Watch for color low in the southeast and whether the Space Needle top is in cloud." },
-    { id: "columbia", title: "Columbia Tower", hint: "Best for fog, how low the cloud base is, and rain on the lens." }
+    { url: KING + "queenanne.jpg", title: "Queen Anne Tower (looks SE over downtown)", hint: "Watch for color low in the southeast and whether the Space Needle top is in cloud." },
+    { url: KING + "columbia.jpg", title: "Columbia Tower", hint: "Best for fog, how low the cloud base is, and rain on the lens." },
+    { url: KING + "tacoma.jpg", title: "Tacoma Tower (looks SE toward the Cascades)", hint: "A second view of the eastern horizon, 40 km south." }
   ],
   sunset: [
-    { id: "seatac", title: "Sea-Tac Airport (looks roughly west)", hint: "Look for cloud texture, breaks in the deck and brightening low in the southwest." }
+    { url: "https://images.wsdot.wa.gov/nw/090vc00579.jpg", title: "WSDOT I-90 East Highrise (looks west to downtown)", hint: "The best view of the sunset sky. Look for a bright gap low in the west." },
+    { url: KING + "seatac.jpg", title: "Sea-Tac Airport (looks roughly west)", hint: "Look for cloud texture and breaks in the deck south of the city." }
   ]
 };
+const SAT = { url: "https://cdn.star.nesdis.noaa.gov/GOES18/ABI/SECTOR/pnw/GEOCOLOR/1200x1200.jpg",
+              x: 60, y: 0, size: 350, seaX: 175, seaY: 167.5, kmPerPx: 1.7 };
+let satImg = null, satTime = null;
 const PANO = { base: "https://d3omclagh7m7mg.cloudfront.net/assets/", width: 8244, offset: 34, span: 100 };
 let model = null, ev = null, selected = 0, panoFrame = null, panoSlices = {};
 
@@ -179,6 +193,7 @@ async function load() {
   }
   loadCams();
   loadPano();
+  loadSat();
 }
 
 function fmtTime(d) { return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
@@ -191,7 +206,7 @@ const label = e => e === "sunrise" ? "Sunrise" : "Sunset";
 
 function setEvent(e) {
   if (e === ev) return;
-  ev = e; selected = 0; render(); loadCams(); drawPano();
+  ev = e; selected = 0; render(); loadCams(); drawPano(); drawSat();
 }
 
 function render() {
@@ -231,11 +246,34 @@ function render() {
 function loadCams() {
   const t = Date.now();
   document.getElementById("cams").innerHTML = (CAMS[ev] || []).map(c => {
-    const src = `https://cdn.tegna-media.com/king/weather/${c.id}.jpg?t=${t}`;
+    const src = `${c.url}?t=${t}`;
     return `<section class="card cam"><h2>${c.title}</h2>
-      <a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="KING 5 ${c.title} webcam"></a>
+      <a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="${c.title} webcam"></a>
       <div class="hint">${c.hint}</div></section>`;
   }).join("");
+}
+
+// GOES-West GEOCOLOR crop around Seattle (about 600 km square), with a line 150 km toward the sun.
+async function loadSat() {
+  try {
+    satImg = await loadImg(`${SAT.url}?t=${Math.floor(Date.now() / 300e3)}`);
+    satTime = new Date();
+    drawSat();
+  } catch (e) {
+    document.getElementById("satInfo").innerHTML = '<span class="err">Could not load satellite image.</span>';
+  }
+}
+function drawSat() {
+  if (!satImg) return;
+  const cv = document.getElementById("sat"), g = cv.getContext("2d"), k = cv.width / SAT.size;
+  g.drawImage(satImg, SAT.x, SAT.y, SAT.size, SAT.size, 0, 0, cv.width, cv.height);
+  const sx = SAT.seaX * k, sy = SAT.seaY * k, len = 150 / SAT.kmPerPx * k, az = eventAz(ev) * R;
+  g.lineWidth = 3; g.strokeStyle = "#ffaa00";
+  g.beginPath(); g.moveTo(sx, sy); g.lineTo(sx + len * Math.sin(az), sy - len * Math.cos(az)); g.stroke();
+  g.lineWidth = 2; g.strokeStyle = "#ff4646";
+  g.beginPath(); g.arc(sx, sy, 7, 0, 2 * Math.PI); g.stroke();
+  document.getElementById("satInfo").textContent =
+    `Red circle = Seattle. Orange line = 150 km toward the ${ev}. Clear or broken cloud along the line is good; solid cloud blocks the light. Loaded ${fmtTime(satTime)}.`;
 }
 
 // Space Needle panocam: frames named in Seattle local time, 17 slices of 512 x 1080.
@@ -298,6 +336,7 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) load
 setInterval(loadCams, 60e3);
 setInterval(render, 60e3);
 setInterval(loadPano, 5 * 60e3);
+setInterval(loadSat, 5 * 60e3);
 load();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
 </script>
