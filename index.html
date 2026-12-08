@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#181f3a">
+<meta name="description" content="Will Seattle have a good sunrise? KING 5 Queen Anne and Columbia Tower cams plus cloud layers.">
+<title>Seattle Sunrise</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<style>
+  :root { --bg:#10142a; --card:#1b2140; --muted:#9aa3c7; --text:#f3f4fb; --accent:#ffb36b;
+          --great:#ff8a3d; --good:#ffc55c; --maybe:#8fa6d8; --poor:#6b7392; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--text);
+         background:linear-gradient(180deg,#181f3a 0%,var(--bg) 40%); min-height:100vh;
+         padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  main { max-width:640px; margin:0 auto; padding:16px; }
+  header { display:flex; align-items:center; justify-content:space-between; gap:8px; }
+  h1 { font-size:1.25rem; margin:4px 0; }
+  .sub { color:var(--muted); font-size:.9rem; }
+  button { background:var(--card); color:var(--text); border:1px solid #2c3561; border-radius:10px;
+           padding:8px 12px; font-size:.9rem; }
+  .card { background:var(--card); border-radius:16px; padding:16px; margin-top:14px; }
+  .verdict { display:flex; align-items:center; gap:16px; }
+  .badge { font-size:2rem; font-weight:700; }
+  .score { font-size:.95rem; color:var(--muted); }
+  .Great { color:var(--great); } .Good { color:var(--good); } .Maybe { color:var(--maybe); } .Poor { color:var(--poor); }
+  ul.reasons { margin:10px 0 0; padding-left:18px; color:#d6daf0; font-size:.95rem; }
+  ul.reasons li { margin:3px 0; }
+  .days { display:flex; gap:8px; overflow-x:auto; padding-bottom:4px; margin-top:14px; }
+  .day { flex:0 0 auto; min-width:74px; text-align:center; background:var(--card); border:2px solid transparent;
+         border-radius:12px; padding:8px 6px; cursor:pointer; }
+  .day.sel { border-color:var(--accent); }
+  .day .d { font-size:.8rem; color:var(--muted); }
+  .day .b { font-weight:700; margin-top:2px; }
+  .day .t { font-size:.75rem; color:var(--muted); }
+  .bars { display:grid; grid-template-columns:auto 1fr auto; gap:8px 10px; align-items:center; font-size:.9rem; }
+  .bar { height:10px; background:#2a3156; border-radius:6px; overflow:hidden; }
+  .bar > span { display:block; height:100%; background:var(--accent); border-radius:6px; }
+  .cam h2 { font-size:1rem; margin:0 0 4px; }
+  .cam img { width:100%; border-radius:10px; display:block; background:#0b0e1d; aspect-ratio:16/9; object-fit:cover; }
+  .hint { font-size:.85rem; color:var(--muted); margin-top:6px; }
+  .tip { border-left:3px solid var(--accent); padding-left:10px; }
+  footer { color:var(--muted); font-size:.75rem; margin:18px 0 8px; line-height:1.5; }
+  footer a { color:var(--muted); }
+  .err { color:#ff9b9b; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div>
+      <h1>Seattle Sunrise</h1>
+      <div class="sub" id="when">Loading forecast...</div>
+    </div>
+    <button id="refresh" aria-label="Refresh">Refresh</button>
+  </header>
+
+  <section class="card">
+    <div class="verdict">
+      <div>
+        <div class="badge" id="band">--</div>
+        <div class="score" id="score"></div>
+      </div>
+    </div>
+    <ul class="reasons" id="reasons"></ul>
+    <div class="hint tip" id="window"></div>
+  </section>
+
+  <div class="days" id="days" role="tablist" aria-label="Upcoming sunrises"></div>
+
+  <section class="card">
+    <div class="bars" id="bars"></div>
+    <div class="hint">Overhead = Seattle. East horizon = low cloud 60 and 150 km toward the sunrise.</div>
+  </section>
+
+  <section class="card cam">
+    <h2>Queen Anne Tower (looks SE over downtown)</h2>
+    <a id="qaLink" target="_blank" rel="noopener"><img id="qa" alt="KING 5 Queen Anne Tower webcam"></a>
+    <div class="hint">Watch for color low in the southeast and whether the Space Needle top is in cloud.</div>
+  </section>
+
+  <section class="card cam">
+    <h2>Columbia Tower</h2>
+    <a id="ctLink" target="_blank" rel="noopener"><img id="ct" alt="KING 5 Columbia Tower webcam"></a>
+    <div class="hint">Best for fog, how low the cloud base is, and rain on the lens.</div>
+  </section>
+
+  <footer>
+    Cams: <a href="https://www.king5.com/webcams" target="_blank" rel="noopener">KING 5 webcams</a>, refreshed every minute.
+    Forecast: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.
+    Score: mid or high cloud overhead (the canvas) is good; low cloud overhead or on the eastern horizon, and rain, are bad.
+    <div id="updated"></div>
+  </footer>
+</main>
+
+<script>
+const LAT = 47.6062, LON = -122.3321, R = Math.PI / 180;
+const CAMS = { qa: "queenanne", ct: "columbia" };
+let model = null, selected = 0;
+
+function azimuth(d) {
+  const n = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5);
+  const decl = 23.44 * Math.sin(2 * Math.PI * (284 + n) / 365);
+  return Math.acos(Math.sin(decl * R) / Math.cos(LAT * R)) / R;
+}
+function along(km, az) {
+  return [ +(LAT + km * Math.cos(az * R) / 111).toFixed(4),
+           +(LON + km * Math.sin(az * R) / (111 * Math.cos(LAT * R))).toFixed(4) ];
+}
+function atTime(loc, field, iso) {
+  const i = loc.hourly.time.indexOf(iso.slice(0, 13) + ":00");
+  if (i < 0) return null;
+  const a = loc.hourly[field][i], b = loc.hourly[field][i + 1] ?? a;
+  return Math.round(a + (b - a) * (+iso.slice(14, 16) / 60));
+}
+function score(s, eastLow) {
+  const canvas = Math.max(s.mid, s.high);
+  let v = 5, why = [];
+  if (canvas >= 20 && canvas <= 80) { v += 3; why.push(`Good canvas: ${canvas}% mid/high cloud overhead to catch color`); }
+  else if (canvas < 10) { v -= 1; why.push("Little mid/high cloud, so likely clear but plain"); }
+  else if (canvas > 90) { v -= 1; why.push(`Mid/high cloud nearly solid (${canvas}%), so color is muted`); }
+  else { v += 1; why.push(`Some mid/high cloud (${canvas}%)`); }
+  if (s.low > 80) { v -= 4; why.push(`Low overcast or fog over the city (${s.low}%)`); }
+  else if (s.low > 50) { v -= 2; why.push(`A lot of low cloud overhead (${s.low}%)`); }
+  else if (s.low > 20) { v -= 0.5; why.push(`Some low cloud overhead (${s.low}%)`); }
+  if (eastLow > 70) { v -= 3; why.push(`Eastern horizon blocked by low cloud (${eastLow}%)`); }
+  else if (eastLow > 40) { v -= 1.5; why.push(`Eastern horizon partly blocked (${eastLow}% low cloud)`); }
+  else if (eastLow < 20) { v += 1; why.push(`Clear eastern horizon (${eastLow}% low cloud), so light can get under the clouds`); }
+  if (s.rain > 60) { v -= 2; why.push(`Rain likely (${s.rain}%)`); }
+  else if (s.rain > 30) { v -= 1; why.push(`Some rain chance (${s.rain}%)`); }
+  v = Math.max(0, Math.min(10, v));
+  const band = v >= 8 ? "Great" : v >= 6 ? "Good" : v >= 4 ? "Maybe" : "Poor";
+  return { v, band, why, canvas };
+}
+
+async function load() {
+  document.getElementById("when").textContent = "Loading forecast...";
+  try {
+    const az = azimuth(new Date());
+    const pts = [[LAT, LON], along(60, az), along(150, az)];
+    const url = "https://api.open-meteo.com/v1/forecast?latitude=" + pts.map(p => p[0]).join(",") +
+      "&longitude=" + pts.map(p => p[1]).join(",") +
+      "&hourly=cloud_cover_low,cloud_cover_mid,cloud_cover_high,precipitation_probability" +
+      "&daily=sunrise&timezone=America%2FLos_Angeles&forecast_days=7";
+    const res = await fetch(url, { cache: "no-store" });
+    if (!res.ok) throw new Error("Forecast HTTP " + res.status);
+    const [sea, e60, e150] = await res.json();
+    const now = new Date();
+    model = sea.daily.sunrise.map(iso => {
+      const s = { low: atTime(sea, "cloud_cover_low", iso), mid: atTime(sea, "cloud_cover_mid", iso),
+                  high: atTime(sea, "cloud_cover_high", iso), rain: atTime(sea, "precipitation_probability", iso) };
+      if (s.low === null) return null;
+      const eastLow = Math.round((atTime(e60, "cloud_cover_low", iso) + atTime(e150, "cloud_cover_low", iso)) / 2);
+      return { iso, at: new Date(iso), s, eastLow, ...score(s, eastLow) };
+    }).filter(d => d && d.at.getTime() > now.getTime() - 20 * 60e3);
+    selected = 0;
+    render();
+    document.getElementById("updated").textContent = "Forecast loaded " + now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  } catch (e) {
+    document.getElementById("when").innerHTML = `<span class="err">Could not load forecast: ${e.message}</span>`;
+  }
+  loadCams();
+}
+
+function fmtTime(d) { return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
+function dayName(d) {
+  const t = new Date(); t.setHours(0, 0, 0, 0);
+  const diff = Math.round((new Date(d).setHours(0, 0, 0, 0) - t) / 864e5);
+  return diff === 0 ? "Today" : diff === 1 ? "Tomorrow" : d.toLocaleDateString([], { weekday: "short" });
+}
+
+function render() {
+  if (!model || !model.length) return;
+  const d = model[selected];
+  const mins = Math.round((d.at - new Date()) / 60e3);
+  const rel = mins > 0 ? (mins >= 90 ? `in ${Math.floor(mins / 60)} h ${mins % 60} min` : `in ${mins} min`) : "now";
+  document.getElementById("when").textContent = `${dayName(d.at)} sunrise ${fmtTime(d.at)} (${rel})`;
+  const band = document.getElementById("band");
+  band.textContent = d.band; band.className = "badge " + d.band;
+  document.getElementById("score").textContent = `Forecast score ${d.v.toFixed(1)} / 10`;
+  document.getElementById("reasons").innerHTML = d.why.map(w => `<li>${w}</li>`).join("");
+  const win = document.getElementById("window");
+  if (selected === 0 && mins <= 75 && mins >= -20)
+    win.textContent = "Sunrise window: check the cams now. Clear patches or color low in the southeast beat the forecast.";
+  else if (selected === 0)
+    win.textContent = `Best time to check the cams: ${fmtTime(new Date(d.at - 60 * 60e3))} to ${fmtTime(new Date(d.at - 45 * 60e3))}.`;
+  else win.textContent = "Forecasts several days out change a lot, so recheck the morning before.";
+
+  document.getElementById("days").innerHTML = model.map((m, i) =>
+    `<div class="day ${i === selected ? "sel" : ""}" role="tab" aria-selected="${i === selected}" data-i="${i}">
+       <div class="d">${dayName(m.at)}</div><div class="b ${m.band}">${m.band}</div><div class="t">${fmtTime(m.at)}</div></div>`).join("");
+  document.querySelectorAll(".day").forEach(el => el.onclick = () => { selected = +el.dataset.i; render(); });
+
+  const rows = [["Low overhead", d.s.low], ["Mid overhead", d.s.mid], ["High overhead", d.s.high],
+                ["East horizon low", d.eastLow], ["Rain chance", d.s.rain]];
+  document.getElementById("bars").innerHTML = rows.map(([k, v]) =>
+    `<div>${k}</div><div class="bar"><span style="width:${v}%"></span></div><div>${v}%</div>`).join("");
+}
+
+function loadCams() {
+  const t = Date.now();
+  for (const [id, name] of Object.entries(CAMS)) {
+    const src = `https://cdn.tegna-media.com/king/weather/${name}.jpg?t=${t}`;
+    document.getElementById(id).src = src;
+    document.getElementById(id + "Link").href = src;
+  }
+}
+
+document.getElementById("refresh").onclick = load;
+document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
+setInterval(loadCams, 60e3);
+setInterval(render, 60e3);
+load();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
+</script>
+</body>
+</html>
