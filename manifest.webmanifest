@@ -1,7 +1,7 @@
 {
   "name": "Seattle Sunrise",
   "short_name": "Sunrise",
-  "description": "Will Seattle have a good sunrise? KING 5 cams plus cloud layers.",
+  "description": "Will Seattle have a good sunrise or sunset? KING 5 cams, the Space Needle panocam and cloud layers.",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

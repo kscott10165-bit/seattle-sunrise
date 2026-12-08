@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#181f3a">
-<meta name="description" content="Will Seattle have a good sunrise? KING 5 Queen Anne and Columbia Tower cams plus cloud layers.">
+<meta name="description" content="Will Seattle have a good sunrise or sunset? KING 5 webcams, the Space Needle panocam and cloud layers.">
 <title>Seattle Sunrise</title>
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icon-192.png">
@@ -22,8 +22,10 @@
   .sub { color:var(--muted); font-size:.9rem; }
   button { background:var(--card); color:var(--text); border:1px solid #2c3561; border-radius:10px;
            padding:8px 12px; font-size:.9rem; }
+  .toggle { display:flex; gap:0; margin-top:14px; background:var(--card); border-radius:12px; padding:4px; }
+  .toggle button { flex:1; border:0; background:transparent; border-radius:9px; padding:9px; font-weight:600; color:var(--muted); }
+  .toggle button.on { background:#2c3561; color:var(--text); }
   .card { background:var(--card); border-radius:16px; padding:16px; margin-top:14px; }
-  .verdict { display:flex; align-items:center; gap:16px; }
   .badge { font-size:2rem; font-weight:700; }
   .score { font-size:.95rem; color:var(--muted); }
   .Great { color:var(--great); } .Good { color:var(--good); } .Maybe { color:var(--maybe); } .Poor { color:var(--poor); }
@@ -40,7 +42,10 @@
   .bar { height:10px; background:#2a3156; border-radius:6px; overflow:hidden; }
   .bar > span { display:block; height:100%; background:var(--accent); border-radius:6px; }
   .cam h2 { font-size:1rem; margin:0 0 4px; }
-  .cam img { width:100%; border-radius:10px; display:block; background:#0b0e1d; aspect-ratio:16/9; object-fit:cover; }
+  .cam img, .cam canvas { width:100%; border-radius:10px; display:block; background:#0b0e1d; }
+  .cam img { aspect-ratio:16/9; object-fit:cover; }
+  .cam canvas { aspect-ratio:1145/540; }
+  .scale { display:flex; justify-content:space-between; font-size:.75rem; color:var(--muted); margin-top:4px; }
   .hint { font-size:.85rem; color:var(--muted); margin-top:6px; }
   .tip { border-left:3px solid var(--accent); padding-left:10px; }
   footer { color:var(--muted); font-size:.75rem; margin:18px 0 8px; line-height:1.5; }
@@ -58,54 +63,63 @@
     <button id="refresh" aria-label="Refresh">Refresh</button>
   </header>
 
+  <div class="toggle" role="tablist">
+    <button id="tab-sunrise" role="tab" data-ev="sunrise">Sunrise</button>
+    <button id="tab-sunset" role="tab" data-ev="sunset">Sunset</button>
+  </div>
+
   <section class="card">
-    <div class="verdict">
-      <div>
-        <div class="badge" id="band">--</div>
-        <div class="score" id="score"></div>
-      </div>
-    </div>
+    <div class="badge" id="band">--</div>
+    <div class="score" id="score"></div>
     <ul class="reasons" id="reasons"></ul>
     <div class="hint tip" id="window"></div>
   </section>
 
-  <div class="days" id="days" role="tablist" aria-label="Upcoming sunrises"></div>
+  <div class="days" id="days" role="tablist" aria-label="Upcoming days"></div>
 
   <section class="card">
     <div class="bars" id="bars"></div>
-    <div class="hint">Overhead = Seattle. East horizon = low cloud 60 and 150 km toward the sunrise.</div>
+    <div class="hint" id="barsHint"></div>
   </section>
 
   <section class="card cam">
-    <h2>Queen Anne Tower (looks SE over downtown)</h2>
-    <a id="qaLink" target="_blank" rel="noopener"><img id="qa" alt="KING 5 Queen Anne Tower webcam"></a>
-    <div class="hint">Watch for color low in the southeast and whether the Space Needle top is in cloud.</div>
+    <h2>Space Needle panocam, facing the sun</h2>
+    <canvas id="pano" width="1145" height="540" aria-label="Space Needle panocam crop toward the sun"></canvas>
+    <div class="scale"><span id="scaleL"></span><span id="scaleC"></span><span id="scaleR"></span></div>
+    <div class="hint" id="panoInfo">Loading panocam...</div>
   </section>
 
-  <section class="card cam">
-    <h2>Columbia Tower</h2>
-    <a id="ctLink" target="_blank" rel="noopener"><img id="ct" alt="KING 5 Columbia Tower webcam"></a>
-    <div class="hint">Best for fog, how low the cloud base is, and rain on the lens.</div>
-  </section>
+  <div id="cams"></div>
 
   <footer>
-    Cams: <a href="https://www.king5.com/webcams" target="_blank" rel="noopener">KING 5 webcams</a>, refreshed every minute.
+    Cams: <a href="https://www.king5.com/webcams" target="_blank" rel="noopener">KING 5 webcams</a> (refresh every minute) and the
+    <a href="https://www.spaceneedle.com/webcam" target="_blank" rel="noopener">Space Needle panocam</a> (every 10 to 20 min, posted 15 to 30 min late).
     Forecast: <a href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>.
-    Score: mid or high cloud overhead (the canvas) is good; low cloud overhead or on the eastern horizon, and rain, are bad.
+    Score: mid or high cloud overhead (the canvas) is good; low cloud overhead or on the horizon toward the sun, and rain, are bad.
     <div id="updated"></div>
   </footer>
 </main>
 
 <script>
 const LAT = 47.6062, LON = -122.3321, R = Math.PI / 180;
-const CAMS = { qa: "queenanne", ct: "columbia" };
-let model = null, selected = 0;
+const CAMS = {
+  sunrise: [
+    { id: "queenanne", title: "Queen Anne Tower (looks SE over downtown)", hint: "Watch for color low in the southeast and whether the Space Needle top is in cloud." },
+    { id: "columbia", title: "Columbia Tower", hint: "Best for fog, how low the cloud base is, and rain on the lens." }
+  ],
+  sunset: [
+    { id: "seatac", title: "Sea-Tac Airport (looks roughly west)", hint: "Look for cloud texture, breaks in the deck and brightening low in the southwest." }
+  ]
+};
+const PANO = { base: "https://d3omclagh7m7mg.cloudfront.net/assets/", width: 8244, offset: 34, span: 100 };
+let model = null, ev = null, selected = 0, panoFrame = null, panoSlices = {};
 
-function azimuth(d) {
+function riseAzimuth(d) {
   const n = Math.floor((d - new Date(d.getFullYear(), 0, 0)) / 864e5);
   const decl = 23.44 * Math.sin(2 * Math.PI * (284 + n) / 365);
   return Math.acos(Math.sin(decl * R) / Math.cos(LAT * R)) / R;
 }
+const eventAz = e => e === "sunrise" ? riseAzimuth(new Date()) : 360 - riseAzimuth(new Date());
 function along(km, az) {
   return [ +(LAT + km * Math.cos(az * R) / 111).toFixed(4),
            +(LON + km * Math.sin(az * R) / (111 * Math.cos(LAT * R))).toFixed(4) ];
@@ -116,7 +130,7 @@ function atTime(loc, field, iso) {
   const a = loc.hourly[field][i], b = loc.hourly[field][i + 1] ?? a;
   return Math.round(a + (b - a) * (+iso.slice(14, 16) / 60));
 }
-function score(s, eastLow) {
+function score(s, horizonLow, dir) {
   const canvas = Math.max(s.mid, s.high);
   let v = 5, why = [];
   if (canvas >= 20 && canvas <= 80) { v += 3; why.push(`Good canvas: ${canvas}% mid/high cloud overhead to catch color`); }
@@ -126,43 +140,45 @@ function score(s, eastLow) {
   if (s.low > 80) { v -= 4; why.push(`Low overcast or fog over the city (${s.low}%)`); }
   else if (s.low > 50) { v -= 2; why.push(`A lot of low cloud overhead (${s.low}%)`); }
   else if (s.low > 20) { v -= 0.5; why.push(`Some low cloud overhead (${s.low}%)`); }
-  if (eastLow > 70) { v -= 3; why.push(`Eastern horizon blocked by low cloud (${eastLow}%)`); }
-  else if (eastLow > 40) { v -= 1.5; why.push(`Eastern horizon partly blocked (${eastLow}% low cloud)`); }
-  else if (eastLow < 20) { v += 1; why.push(`Clear eastern horizon (${eastLow}% low cloud), so light can get under the clouds`); }
+  if (horizonLow > 70) { v -= 3; why.push(`${dir} horizon blocked by low cloud (${horizonLow}%)`); }
+  else if (horizonLow > 40) { v -= 1.5; why.push(`${dir} horizon partly blocked (${horizonLow}% low cloud)`); }
+  else if (horizonLow < 20) { v += 1; why.push(`Clear ${dir.toLowerCase()} horizon (${horizonLow}% low cloud), so light can get under the clouds`); }
   if (s.rain > 60) { v -= 2; why.push(`Rain likely (${s.rain}%)`); }
   else if (s.rain > 30) { v -= 1; why.push(`Some rain chance (${s.rain}%)`); }
   v = Math.max(0, Math.min(10, v));
-  const band = v >= 8 ? "Great" : v >= 6 ? "Good" : v >= 4 ? "Maybe" : "Poor";
-  return { v, band, why, canvas };
+  return { v, band: v >= 8 ? "Great" : v >= 6 ? "Good" : v >= 4 ? "Maybe" : "Poor", why, canvas };
 }
 
 async function load() {
   document.getElementById("when").textContent = "Loading forecast...";
   try {
-    const az = azimuth(new Date());
-    const pts = [[LAT, LON], along(60, az), along(150, az)];
+    const rAz = eventAz("sunrise"), sAz = eventAz("sunset");
+    const pts = [[LAT, LON], along(60, rAz), along(150, rAz), along(60, sAz), along(150, sAz)];
     const url = "https://api.open-meteo.com/v1/forecast?latitude=" + pts.map(p => p[0]).join(",") +
       "&longitude=" + pts.map(p => p[1]).join(",") +
       "&hourly=cloud_cover_low,cloud_cover_mid,cloud_cover_high,precipitation_probability" +
-      "&daily=sunrise&timezone=America%2FLos_Angeles&forecast_days=7";
+      "&daily=sunrise,sunset&timezone=America%2FLos_Angeles&forecast_days=7";
     const res = await fetch(url, { cache: "no-store" });
     if (!res.ok) throw new Error("Forecast HTTP " + res.status);
-    const [sea, e60, e150] = await res.json();
-    const now = new Date();
-    model = sea.daily.sunrise.map(iso => {
+    const [sea, e60, e150, w60, w150] = await res.json();
+    const now = Date.now();
+    const build = (e, h1, h2, dir) => sea.daily[e].map(iso => {
       const s = { low: atTime(sea, "cloud_cover_low", iso), mid: atTime(sea, "cloud_cover_mid", iso),
                   high: atTime(sea, "cloud_cover_high", iso), rain: atTime(sea, "precipitation_probability", iso) };
       if (s.low === null) return null;
-      const eastLow = Math.round((atTime(e60, "cloud_cover_low", iso) + atTime(e150, "cloud_cover_low", iso)) / 2);
-      return { iso, at: new Date(iso), s, eastLow, ...score(s, eastLow) };
-    }).filter(d => d && d.at.getTime() > now.getTime() - 20 * 60e3);
+      const horizonLow = Math.round((atTime(h1, "cloud_cover_low", iso) + atTime(h2, "cloud_cover_low", iso)) / 2);
+      return { iso, at: new Date(iso), s, horizonLow, dir, ...score(s, horizonLow, dir) };
+    }).filter(d => d && d.at.getTime() > now - 20 * 60e3);
+    model = { sunrise: build("sunrise", e60, e150, "East"), sunset: build("sunset", w60, w150, "West") };
+    if (!ev) ev = model.sunrise[0].at < model.sunset[0].at ? "sunrise" : "sunset";
     selected = 0;
     render();
-    document.getElementById("updated").textContent = "Forecast loaded " + now.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+    document.getElementById("updated").textContent = "Forecast loaded " + fmtTime(new Date());
   } catch (e) {
     document.getElementById("when").innerHTML = `<span class="err">Could not load forecast: ${e.message}</span>`;
   }
   loadCams();
+  loadPano();
 }
 
 function fmtTime(d) { return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
@@ -171,48 +187,117 @@ function dayName(d) {
   const diff = Math.round((new Date(d).setHours(0, 0, 0, 0) - t) / 864e5);
   return diff === 0 ? "Today" : diff === 1 ? "Tomorrow" : d.toLocaleDateString([], { weekday: "short" });
 }
+const label = e => e === "sunrise" ? "Sunrise" : "Sunset";
+
+function setEvent(e) {
+  if (e === ev) return;
+  ev = e; selected = 0; render(); loadCams(); drawPano();
+}
 
 function render() {
-  if (!model || !model.length) return;
-  const d = model[selected];
+  for (const e of ["sunrise", "sunset"]) {
+    const b = document.getElementById("tab-" + e);
+    b.classList.toggle("on", e === ev); b.setAttribute("aria-selected", e === ev);
+  }
+  if (!model || !model[ev] || !model[ev].length) return;
+  const list = model[ev], d = list[Math.min(selected, list.length - 1)];
   const mins = Math.round((d.at - new Date()) / 60e3);
   const rel = mins > 0 ? (mins >= 90 ? `in ${Math.floor(mins / 60)} h ${mins % 60} min` : `in ${mins} min`) : "now";
-  document.getElementById("when").textContent = `${dayName(d.at)} sunrise ${fmtTime(d.at)} (${rel})`;
+  document.getElementById("when").textContent = `${dayName(d.at)} ${ev} ${fmtTime(d.at)} (${rel})`;
   const band = document.getElementById("band");
   band.textContent = d.band; band.className = "badge " + d.band;
-  document.getElementById("score").textContent = `Forecast score ${d.v.toFixed(1)} / 10`;
+  document.getElementById("score").textContent = `${label(ev)} forecast score ${d.v.toFixed(1)} / 10`;
   document.getElementById("reasons").innerHTML = d.why.map(w => `<li>${w}</li>`).join("");
   const win = document.getElementById("window");
   if (selected === 0 && mins <= 75 && mins >= -20)
-    win.textContent = "Sunrise window: check the cams now. Clear patches or color low in the southeast beat the forecast.";
+    win.textContent = `${label(ev)} window: check the cams and panocam now. Clear gaps toward the sun or color beat the forecast.`;
   else if (selected === 0)
     win.textContent = `Best time to check the cams: ${fmtTime(new Date(d.at - 60 * 60e3))} to ${fmtTime(new Date(d.at - 45 * 60e3))}.`;
-  else win.textContent = "Forecasts several days out change a lot, so recheck the morning before.";
+  else win.textContent = "Forecasts several days out change a lot, so recheck the day of.";
 
-  document.getElementById("days").innerHTML = model.map((m, i) =>
+  document.getElementById("days").innerHTML = list.map((m, i) =>
     `<div class="day ${i === selected ? "sel" : ""}" role="tab" aria-selected="${i === selected}" data-i="${i}">
        <div class="d">${dayName(m.at)}</div><div class="b ${m.band}">${m.band}</div><div class="t">${fmtTime(m.at)}</div></div>`).join("");
   document.querySelectorAll(".day").forEach(el => el.onclick = () => { selected = +el.dataset.i; render(); });
 
   const rows = [["Low overhead", d.s.low], ["Mid overhead", d.s.mid], ["High overhead", d.s.high],
-                ["East horizon low", d.eastLow], ["Rain chance", d.s.rain]];
+                [`${d.dir} horizon low`, d.horizonLow], ["Rain chance", d.s.rain]];
   document.getElementById("bars").innerHTML = rows.map(([k, v]) =>
     `<div>${k}</div><div class="bar"><span style="width:${v}%"></span></div><div>${v}%</div>`).join("");
+  document.getElementById("barsHint").textContent =
+    `Overhead = Seattle. ${d.dir} horizon = low cloud 60 and 150 km toward the ${ev}.`;
 }
 
 function loadCams() {
   const t = Date.now();
-  for (const [id, name] of Object.entries(CAMS)) {
-    const src = `https://cdn.tegna-media.com/king/weather/${name}.jpg?t=${t}`;
-    document.getElementById(id).src = src;
-    document.getElementById(id + "Link").href = src;
+  document.getElementById("cams").innerHTML = (CAMS[ev] || []).map(c => {
+    const src = `https://cdn.tegna-media.com/king/weather/${c.id}.jpg?t=${t}`;
+    return `<section class="card cam"><h2>${c.title}</h2>
+      <a href="${src}" target="_blank" rel="noopener"><img src="${src}" alt="KING 5 ${c.title} webcam"></a>
+      <div class="hint">${c.hint}</div></section>`;
+  }).join("");
+}
+
+// Space Needle panocam: frames named in Seattle local time, 17 slices of 512 x 1080.
+function laParts(d) {
+  const p = {};
+  new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", year: "numeric", month: "2-digit",
+    day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" })
+    .formatToParts(d).forEach(x => p[x.type] = x.value);
+  return p;
+}
+const loadImg = src => new Promise((ok, bad) => { const i = new Image(); i.onload = () => ok(i); i.onerror = bad; i.src = src; });
+
+async function loadPano() {
+  const info = document.getElementById("panoInfo");
+  try {
+    const now = new Date(), start = now.getTime() - (now.getMinutes() % 10) * 60e3 - now.getSeconds() * 1e3;
+    let found = null;
+    for (let k = 0; k < 18 && !found; k++) {
+      const t = new Date(start - k * 10 * 60e3), p = laParts(t);
+      const url = `${PANO.base}${p.year}/${p.month}/${p.day}/${p.year}_${p.month}${p.day}_${p.hour}${p.minute}00/`;
+      if (panoFrame && panoFrame.url === url) { found = panoFrame; break; }
+      try { const s0 = await loadImg(url + "slice0.jpg"); found = { url, time: t }; panoSlices = { 0: s0 }; } catch (e) { }
+    }
+    if (!found) { info.innerHTML = '<span class="err">Panocam has no frames in the last 3 hours, so it may be down.</span>'; return; }
+    if (!panoFrame || panoFrame.url !== found.url) {
+      panoFrame = found;
+      const imgs = await Promise.all([...Array(17).keys()].map(i => panoSlices[i] || loadImg(found.url + `slice${i}.jpg`).catch(() => null)));
+      panoSlices = imgs;
+    }
+    drawPano();
+  } catch (e) {
+    info.innerHTML = `<span class="err">Could not load panocam: ${e.message}</span>`;
   }
 }
 
+function drawPano() {
+  if (!panoFrame || !Array.isArray(panoSlices)) return;
+  const az = eventAz(ev), W = PANO.width, outW = Math.round(PANO.span / 360 * W);
+  const cx = ((((az + PANO.offset) % 360) + 360) % 360) / 360 * W, x0 = cx - outW / 2;
+  const cv = document.getElementById("pano"), g = cv.getContext("2d"), k = cv.width / outW;
+  g.fillStyle = "#0b0e1d"; g.fillRect(0, 0, cv.width, cv.height);
+  panoSlices.forEach((img, i) => {
+    if (!img) return;
+    for (const p of [i * 512 - x0, i * 512 - x0 + W, i * 512 - x0 - W])
+      if (p > -512 && p < outW) g.drawImage(img, p * k, 0, img.width * k, img.height * k);
+  });
+  const deg = a => Math.round(((a % 360) + 360) % 360) + "°";
+  document.getElementById("scaleL").textContent = deg(az - PANO.span / 2);
+  document.getElementById("scaleC").textContent = `${deg(az)} ${ev}`;
+  document.getElementById("scaleR").textContent = deg(az + PANO.span / 2);
+  const age = Math.round((Date.now() - panoFrame.time) / 60e3);
+  document.getElementById("panoInfo").innerHTML = age > 60
+    ? `<span class="err">Frame from ${fmtTime(panoFrame.time)} (${age} min old). The panocam looks stale.</span>`
+    : `Frame from ${fmtTime(panoFrame.time)} (${age} min old). The sun's direction is in the middle.`;
+}
+
 document.getElementById("refresh").onclick = load;
+document.querySelectorAll(".toggle button").forEach(b => b.onclick = () => setEvent(b.dataset.ev));
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 setInterval(loadCams, 60e3);
 setInterval(render, 60e3);
+setInterval(loadPano, 5 * 60e3);
 load();
 if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js");
 </script>
